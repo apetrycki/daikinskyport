@@ -817,4 +817,6 @@ class DaikinSkyport(object):
         body = {"dehumSP": humidity_high, "humSP": humidity_low}
 
         log_msg_action = "set humidity level"
+        self.thermostats[index]["humSP"] = humidity_low
+        self.thermostats[index]["dehumSP"] = humidity_high
         return self.make_request(index, body, log_msg_action)
