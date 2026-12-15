@@ -17,6 +17,7 @@ from .const import (
     DAIKIN_HVAC_MODE_HEAT,
     DOMAIN,
 )
+from .minisplit import is_minisplit
 
 
 async def async_setup_entry(
@@ -29,6 +30,8 @@ async def async_setup_entry(
 
     for index in range(len(coordinator.daikinskyport.thermostats)):
         thermostat = coordinator.daikinskyport.get_thermostat(index)
+        if is_minisplit(thermostat):
+            continue  # no weather or aux heat data on mini-splits
         async_add_entities(
             [DaikinSkyportAuxHeat(coordinator, thermostat["name"], index)], True
         )

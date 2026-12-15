@@ -45,6 +45,7 @@ from .const import (
     DAIKIN_HVAC_MODE_OFF,
     DOMAIN,
 )
+from .minisplit import MiniSplitClimate, is_minisplit
 
 WEEKDAY = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
@@ -224,6 +225,9 @@ async def async_setup_entry(
 
     for index in range(len(coordinator.daikinskyport.thermostats)):
         thermostat = coordinator.daikinskyport.get_thermostat(index)
+        if is_minisplit(thermostat):
+            async_add_entities([MiniSplitClimate(coordinator, thermostat)], True)
+            continue
         entities.append(Thermostat(coordinator, index, thermostat))
 
     async_add_entities(entities, True)

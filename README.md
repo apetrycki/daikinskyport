@@ -3,6 +3,16 @@ API and [Home Assistant](https://www.home-assistant.io/) component for accessing
 
 Most functions are supported.  Now welcoming feedback for features and bugs.  This was mostly taken from the ecobee code and modified.
 
+## Mini-splits
+
+Daikin ductless mini-splits connected to Skyport through a Daikin Wi-Fi adapter (model `DENEB`) are also supported. Each indoor unit becomes its own device with:
+
+- A climate entity: off, heat, cool, auto (heat/cool), dry and fan only, with the setpoint for the current mode. Econo and Powerful are the `eco` and `boost` presets.
+- Sensors for room temperature, room humidity, outdoor temperature and outdoor unit power.
+- Attributes showing whether the unit is blocked by a shared outdoor unit (indoor units on one multi-zone outdoor unit can't heat and cool at the same time), whether the compressor is running, and the error code.
+
+The mini-split adapters report different data from the ONE+, so thermostat-only features (schedules, weather, aux heat, air quality, fan speed) aren't available on them. After a unit is switched off it may wait a few minutes before its compressor restarts.
+
 ## Installation
 
 This component can be installed via the [Home Assistant Community Store (HACS)](https://hacs.xyz/) or manually.
