@@ -20,6 +20,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import DaikinSkyportData
 from .const import COORDINATOR, DOMAIN
+from .minisplit import is_minisplit, minisplit_sensors
 
 DEVICE_CLASS_DEMAND = "demand"
 DEVICE_CLASS_FAULT_CODE = "Code"
@@ -130,6 +131,10 @@ async def async_setup_entry(
     coordinator: DaikinSkyportData = data[COORDINATOR]
 
     for index in range(len(coordinator.daikinskyport.thermostats)):
+        thermostat = coordinator.daikinskyport.get_thermostat(index)
+        if is_minisplit(thermostat):
+            async_add_entities(minisplit_sensors(coordinator, thermostat), True)
+            continue
         sensors = coordinator.daikinskyport.get_sensors(index)
         for sensor in sensors:
             if (

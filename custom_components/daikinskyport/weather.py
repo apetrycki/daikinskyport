@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from . import DaikinSkyportData
 from .const import _LOGGER, COORDINATOR, DAIKIN_WEATHER_ICON_TO_HASS, DOMAIN
+from .minisplit import is_minisplit
 
 
 async def async_setup_entry(
@@ -32,6 +33,8 @@ async def async_setup_entry(
 
     for index in range(len(coordinator.daikinskyport.thermostats)):
         thermostat = coordinator.daikinskyport.get_thermostat(index)
+        if is_minisplit(thermostat):
+            continue  # no weather or aux heat data on mini-splits
         async_add_entities(
             [DaikinSkyportWeather(coordinator, thermostat["name"], index)], True
         )
