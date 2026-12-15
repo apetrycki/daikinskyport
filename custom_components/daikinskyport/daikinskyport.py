@@ -605,7 +605,7 @@ class DaikinSkyport(object):
         ):
             if self.refresh_tokens():
                 return self.make_request(
-                    body, deviceID, log_msg_action, retry_count=retry_count + 1
+                    index, body, log_msg_action, retry_count=retry_count + 1
                 )
         else:
             logger.warn(
