@@ -34,6 +34,7 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.util import dt as dt_util
 
 from . import DaikinSkyportData
 from .const import (
@@ -495,29 +496,29 @@ class Thermostat(ClimateEntity, RestoreEntity):
 
         The One Lite has no hold flag.  Changing the setpoint while the schedule is
         on only changes the running setpoints until the next schedule period.  The
-        thermostat reports the running period in dayPart (an index into dayNPrtM...),
-        so a hold is a heat/cool setpoint that differs from that period's scheduled
-        values.  The weekday-to-dayN mapping is not documented, so the setpoints
-        must differ from the period on every day before it counts as a hold.
-        Anything that cannot be checked is reported as the plain schedule.
+        thermostat reports the running period in dayPart, so a hold is a heat/cool
+        setpoint that differs from that period's values in today's schedule, where
+        day0 is Monday.  Anything that cannot be checked is reported as the plain
+        schedule.
         """
         part = self.thermostat.get("dayPart")
         heat = self.thermostat.get("heatSP")
         cool = self.thermostat.get("coolSP")
         if not isinstance(part, int) or heat is None or cool is None:
             return False
-        scheduled = []
-        for day in range(7):
-            sched_heat = self.thermostat.get(f"day{day}Prt{part}HeatSp")
-            sched_cool = self.thermostat.get(f"day{day}Prt{part}CoolSp")
-            if sched_heat is not None and sched_cool is not None:
-                scheduled.append((sched_heat, sched_cool))
-        if not scheduled:
+        now = dt_util.now()
+        day = now.weekday()
+        # A period that has not started yet today is still running from
+        # yesterday, such as the night period after midnight.  Allow one quarter
+        # hour for the thermostat's clock being ahead of Home Assistant's.
+        start = self.thermostat.get(f"day{day}Prt{part}Start")
+        if isinstance(start, int) and start - (now.hour * 4 + now.minute // 15) > 1:
+            day = (day - 1) % 7
+        sched_heat = self.thermostat.get(f"day{day}Prt{part}HeatSp")
+        sched_cool = self.thermostat.get(f"day{day}Prt{part}CoolSp")
+        if sched_heat is None or sched_cool is None:
             return False
-        return not any(
-            abs(heat - sched_heat) < 0.05 and abs(cool - sched_cool) < 0.05
-            for sched_heat, sched_cool in scheduled
-        )
+        return abs(heat - sched_heat) >= 0.05 or abs(cool - sched_cool) >= 0.05
 
     def _value(self, skyport_key, onelite_key=None, default=None):
         """Return a Skyport value, falling back to its One Lite field name."""
