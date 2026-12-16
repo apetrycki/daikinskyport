@@ -14,6 +14,9 @@ from .const import DAIKIN_PERCENT_MULTIPLIER
 
 logger = logging.getLogger("daikinskyport")
 
+# Pause between turning a One Lite schedule off and on again to clear a hold.
+ONELITE_HOLD_CLEAR_SECONDS = 5
+
 NEXT_SCHEDULE = 1
 
 
@@ -878,9 +881,15 @@ class DaikinSkyport(object):
         self.thermostats[index]["cspAway"] = cool_temp
         return self.make_request(index, body, log_msg_action)
 
-    def resume_program(self, index):
+    def resume_program(self, index, clear_hold=False):
         """Resume currently scheduled program"""
         if self._is_onelite(index):
+            if clear_hold:
+                # A One Lite hold is only edited setpoints on the running period,
+                # so "schedule on" leaves it.  Turning the schedule off and back
+                # on reloads the scheduled setpoints and mode.
+                self.make_request(index, {"progOn": 0}, "clear One Lite hold")
+                time.sleep(ONELITE_HOLD_CLEAR_SECONDS)
             body = {"progOn": 1, "away": False}
             self.thermostats[index]["progOn"] = 1
             self.thermostats[index]["away"] = False

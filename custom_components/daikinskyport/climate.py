@@ -810,7 +810,7 @@ class Thermostat(ClimateEntity, RestoreEntity):
 
         elif preset_mode == PRESET_SCHEDULE:
             self.data.daikinskyport.set_away(self.thermostat_index, False)
-            self.data.daikinskyport.resume_program(self.thermostat_index)
+            self.resume_program()
 
         elif preset_mode == PRESET_MANUAL:
             self.data.daikinskyport.set_away(self.thermostat_index, False)
@@ -824,6 +824,16 @@ class Thermostat(ClimateEntity, RestoreEntity):
 
         self._preset_mode = preset_mode
 
+        self.update_without_throttle = True
+
+    def resume_program(self):
+        """Resume the thermostat schedule program, clearing a One Lite hold."""
+        clear_hold = bool(
+            self.thermostat.get("_daikin_schema") == "onelite"
+            and self.thermostat.get("progOn")
+            and self._onelite_hold_active()
+        )
+        self.data.daikinskyport.resume_program(self.thermostat_index, clear_hold)
         self.update_without_throttle = True
 
     @property
