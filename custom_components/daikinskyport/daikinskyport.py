@@ -14,6 +14,9 @@ from .const import DAIKIN_PERCENT_MULTIPLIER
 
 logger = logging.getLogger("daikinskyport")
 
+# Pause between turning a One Lite schedule off and on again to clear a hold.
+ONELITE_HOLD_CLEAR_SECONDS = 5
+
 NEXT_SCHEDULE = 1
 
 
@@ -174,6 +177,7 @@ class DaikinSkyport(object):
                 thermostat_info["name"] = thermostat["name"]
                 thermostat_info["id"] = thermostat["id"]
                 thermostat_info["model"] = thermostat["model"]
+                self._normalise_thermostat(thermostat_info)
                 for index in range(len(self.thermostats)):
                     if thermostat["id"] == self.thermostats[index]["id"]:
                         overwrite = True
@@ -198,6 +202,54 @@ class DaikinSkyport(object):
                 request.text,
             )
             raise ExpiredTokenError("Daikin Skyport token expired")
+
+    @staticmethod
+    def _normalise_thermostat(thermostat):
+        """Expose One Lite (D2271) data through the established Skyport schema.
+
+        Daikin's One Lite API uses different names for the same live values.
+        Keep the original values intact and add only the aliases consumed by the
+        platforms.  The private marker is also used to select safe write keys.
+        """
+        # A normalized One Lite dictionary already has cspActive.  Use its
+        # native coolSP field (or its existing marker), not cspActive, for
+        # schema detection so a later refresh cannot reclassify it as One+.
+        if thermostat.get("_daikin_schema") != "onelite" and "coolSP" not in thermostat:
+            thermostat["_daikin_schema"] = "skyport"
+            return thermostat
+
+        thermostat["_daikin_schema"] = "onelite"
+        aliases = {
+            "cspActive": "coolSP",
+            "hspActive": "heatSP",
+            "cspHome": "coolSP",
+            "hspHome": "heatSP",
+            "tempIndoor": "spaceTemp",
+            "humIndoor": "spaceHum",
+            "equipmentStatus": "eqStatus",
+            "geofencingAway": "away",
+            "schedEnabled": "progOn",
+            "statFirmware": "firmwareVersion",
+            "nightModeEnabled": "nightDimmer",
+            "displayLockPIN": "security",
+            "alertMediaAirFilterDays": "filterDaysRun",
+        }
+        for canonical, native in aliases.items():
+            if native in thermostat:
+                thermostat[canonical] = thermostat[native]
+
+        # One Lite reports a boolean fan status, not fan-circulate controls.
+        thermostat.setdefault("fanCirculate", 0)
+        thermostat.setdefault("fanCirculateSpeed", 0)
+        thermostat.setdefault("schedOverrideDuration", 0)
+        # The One Lite has no separate hold or override state: a setpoint change
+        # while the schedule is on only edits the running period (see
+        # Thermostat._onelite_hold_active), so schedOverride stays 0.
+        thermostat.setdefault("schedOverride", 0)
+        return thermostat
+
+    def _is_onelite(self, index):
+        return self.thermostats[index].get("_daikin_schema") == "onelite"
 
     def get_thermostat_info(self, deviceid):
         """Retrieve the device info for the specific device"""
@@ -254,20 +306,30 @@ class DaikinSkyport(object):
         sensors = list()
         thermostat = self.thermostats[index]
         name = thermostat["name"]
-        sensors.append(
-            {
-                "name": f"{name} Outdoor",
-                "value": thermostat["tempOutdoor"],
-                "type": "temperature",
-            }
-        )
-        sensors.append(
-            {
-                "name": f"{name} Outdoor",
-                "value": thermostat["humOutdoor"],
-                "type": "humidity",
-            }
-        )
+        if "tempOutdoor" in thermostat:
+            sensors.append(
+                {
+                    "name": f"{name} Outdoor",
+                    "value": thermostat["tempOutdoor"],
+                    "type": "temperature",
+                }
+            )
+        elif "oduOutdoorTemp" in thermostat:
+            sensors.append(
+                {
+                    "name": f"{name} Outdoor",
+                    "value": thermostat["oduOutdoorTemp"],
+                    "type": "temperature",
+                }
+            )
+        if "humOutdoor" in thermostat:
+            sensors.append(
+                {
+                    "name": f"{name} Outdoor",
+                    "value": thermostat["humOutdoor"],
+                    "type": "humidity",
+                }
+            )
         if "ctOutdoorFanRequestedDemandPercentage" in thermostat:
             sensors.append(
                 {
@@ -464,7 +526,7 @@ class DaikinSkyport(object):
             )
 
         """ if equipment is idle, set power to zero rather than accept bogus data """
-        if thermostat["equipmentStatus"] == 5:
+        if thermostat.get("equipmentStatus") == 5:
             sensors.append({"name": f"{name} Indoor", "value": 0, "type": "power"})
         elif "ctIndoorPower" in thermostat:
             sensors.append(
@@ -475,7 +537,7 @@ class DaikinSkyport(object):
                 }
             )
 
-        if self.thermostats[index]["aqOutdoorAvailable"]:
+        if self.thermostats[index].get("aqOutdoorAvailable", False):
             sensors.append(
                 {
                     "name": f"{name} Outdoor",
@@ -497,7 +559,7 @@ class DaikinSkyport(object):
                     "type": "ozone",
                 }
             )
-        if self.thermostats[index]["aqIndoorAvailable"]:
+        if self.thermostats[index].get("aqIndoorAvailable", False):
             sensors.append(
                 {
                     "name": f"{name} Indoor",
@@ -632,6 +694,9 @@ class DaikinSkyport(object):
         label is a name for the part (ex. wakeup, work, etc.)
         heating is the heating set point for the part
         cooling is the cooling set point for the part"""
+        if self._is_onelite(index):
+            logger.warning("Setting a schedule is not supported on the One Lite")
+            return None
         body = {
             prefix + "Time": start,
             prefix + "Enabled": enable,
@@ -645,6 +710,9 @@ class DaikinSkyport(object):
 
     def set_fan_mode(self, index, fan_mode):
         """Set fan mode. Values: auto (0), schedule (2), on (1)"""
+        if self._is_onelite(index):
+            logger.warning("Fan circulation is not supported on the One Lite")
+            return None
 
         # Map fan modes to P1P2 switch values
         FAN_MODE_TO_SW = {0: 2, 1: 1}
@@ -699,6 +767,9 @@ class DaikinSkyport(object):
 
     def set_fan_speed(self, index, fan_speed):
         """Set fan speed. Values: low (0), medium (1), high (2)"""
+        if self._is_onelite(index):
+            logger.warning("Fan circulation is not supported on the One Lite")
+            return None
         body = {"fanCirculateSpeed": fan_speed}
         log_msg_action = "set fan speed"
         self.thermostats[index]["fanCirculateSpeed"] = fan_speed
@@ -720,6 +791,22 @@ class DaikinSkyport(object):
 
     def set_temp_hold(self, index, cool_temp=None, heat_temp=None, hold_duration=None):
         """Set a temporary hold"""
+        if self._is_onelite(index):
+            if cool_temp is None:
+                cool_temp = self.thermostats[index]["coolSP"]
+            if heat_temp is None:
+                heat_temp = self.thermostats[index]["heatSP"]
+            # With the schedule on, writing the setpoints only changes the running
+            # schedule period (a one-period hold, like the Skyport app).  With the
+            # schedule off, turn it on first so the change is a hold, not Manual.
+            if not self.thermostats[index].get("progOn"):
+                self.thermostats[index]["progOn"] = 1
+                self.make_request(index, {"progOn": 1}, "turn on One Lite schedule")
+            body = {"heatSP": round(heat_temp, 1), "coolSP": round(cool_temp, 1)}
+            self.thermostats[index]["heatSP"] = body["heatSP"]
+            self.thermostats[index]["coolSP"] = body["coolSP"]
+            self._normalise_thermostat(self.thermostats[index])
+            return self.make_request(index, body, "set One Lite setpoints")
         if hold_duration is None:
             hold_duration = self.thermostats[index]["schedOverrideDuration"]
         if cool_temp is None:
@@ -743,6 +830,21 @@ class DaikinSkyport(object):
         """Set a climate hold - ie enable/disable schedule.
         active values are true/false
         hold_duration is NEXT_SCHEDULE"""
+        if self._is_onelite(index):
+            # Manual on the One Lite is simply the schedule off (progOn 0) with the
+            # given setpoints.
+            if cool_temp is None:
+                cool_temp = self.thermostats[index]["coolSP"]
+            if heat_temp is None:
+                heat_temp = self.thermostats[index]["heatSP"]
+            body = {
+                "progOn": 0,
+                "heatSP": round(heat_temp, 1),
+                "coolSP": round(cool_temp, 1),
+            }
+            self.thermostats[index].update(body)
+            self._normalise_thermostat(self.thermostats[index])
+            return self.make_request(index, body, "set One Lite manual mode")
         if cool_temp is None:
             cool_temp = self.thermostats[index]["cspHome"]
         if heat_temp is None:
@@ -762,6 +864,11 @@ class DaikinSkyport(object):
 
     def set_away(self, index, mode, heat_temp=None, cool_temp=None):
         """Enable/Disable the away setting and optionally set the away temps"""
+        if self._is_onelite(index):
+            body = {"away": mode}
+            self.thermostats[index]["away"] = mode
+            self._normalise_thermostat(self.thermostats[index])
+            return self.make_request(index, body, "set One Lite away mode")
         if heat_temp is None:
             heat_temp = round(self.thermostats[index]["hspAway"], 1)
         if cool_temp is None:
@@ -774,9 +881,24 @@ class DaikinSkyport(object):
         self.thermostats[index]["cspAway"] = cool_temp
         return self.make_request(index, body, log_msg_action)
 
-    def resume_program(self, index):
+    def resume_program(self, index, clear_hold=False):
         """Resume currently scheduled program"""
+        if self._is_onelite(index):
+            if clear_hold:
+                # A One Lite hold is only edited setpoints on the running period,
+                # so "schedule on" leaves it.  Turning the schedule off and back
+                # on reloads the scheduled setpoints and mode.
+                self.make_request(index, {"progOn": 0}, "clear One Lite hold")
+                time.sleep(ONELITE_HOLD_CLEAR_SECONDS)
+            body = {"progOn": 1, "away": False}
+            self.thermostats[index]["progOn"] = 1
+            self.thermostats[index]["away"] = False
+            self._normalise_thermostat(self.thermostats[index])
+            return self.make_request(index, body, "resume One Lite program")
         body = {"schedEnabled": True, "schedOverride": 0, "geofencingAway": False}
+        self.thermostats[index]["schedEnabled"] = True
+        self.thermostats[index]["schedOverride"] = 0
+        self.thermostats[index]["geofencingAway"] = False
 
         log_msg_action = "resume program"
         return self.make_request(index, body, log_msg_action)
@@ -787,6 +909,9 @@ class DaikinSkyport(object):
         end_time is the end of the schedule each day.  Values are same as start_time
         interval is the run time per hour of the schedule. Options are on the full time (0), 5mins (1), 15mins (2), 30mins (3), and 45mins (4)
         speed is low (0) medium (1) or high (2)"""
+        if self._is_onelite(index):
+            logger.warning("Fan circulation is not supported on the One Lite")
+            return None
         body = {
             "fanCirculateStart": start,
             "fanCirculateStop": stop,
@@ -799,6 +924,11 @@ class DaikinSkyport(object):
 
     def set_night_mode(self, index, start, stop, enable):
         """Set the night mode parameters"""
+        if self._is_onelite(index):
+            logger.warning(
+                "Night mode is set on the One Lite thermostat itself, not through HA"
+            )
+            return None
         body = {
             "nightModeStart": start,
             "nightModeStop": stop,
