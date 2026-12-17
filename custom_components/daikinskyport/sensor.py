@@ -229,5 +229,5 @@ class DaikinSkyportSensor(SensorEntity):
                         continue
                     else:
                         self._state = sensor["value"]
-                elif not sensor["value"] == 65535 and not sensor["value"] == 655350:
+                elif sensor["value"] not in (None, 65535, 655350):
                     self._state = sensor["value"]
