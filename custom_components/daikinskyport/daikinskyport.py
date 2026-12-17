@@ -16,6 +16,17 @@ logger = logging.getLogger("daikinskyport")
 
 NEXT_SCHEDULE = 1
 
+# Raw values the Skyport API sends when it has no reading for a field. Passed
+# through, they show up as 255 °C / 255 % or, for ctOutdoorAirTemperature
+# (°F x 10), as 1802.6 °C.
+NO_READING = {
+    "tempIndoor": 255,
+    "humIndoor": 255,
+    "tempOutdoor": 255,
+    "humOutdoor": 255,
+    "ctOutdoorAirTemperature": 32767,
+}
+
 
 class ExpiredTokenError(Exception):
     """Raised when Daikin Skyport API returns a code indicating expired credentials."""
@@ -174,6 +185,10 @@ class DaikinSkyport(object):
                 thermostat_info["name"] = thermostat["name"]
                 thermostat_info["id"] = thermostat["id"]
                 thermostat_info["model"] = thermostat["model"]
+                for key, marker in NO_READING.items():
+                    if thermostat_info.get(key) == marker:
+                        logger.debug("No reading for %s: %s", key, marker)
+                        thermostat_info[key] = None
                 for index in range(len(self.thermostats)):
                     if thermostat["id"] == self.thermostats[index]["id"]:
                         overwrite = True
@@ -440,7 +455,9 @@ class DaikinSkyport(object):
             sensors.append(
                 {
                     "name": f"{name} Outdoor air",
-                    "value": round(
+                    "value": None
+                    if thermostat["ctOutdoorAirTemperature"] is None
+                    else round(
                         ((thermostat["ctOutdoorAirTemperature"] / 10) - 32) * 5 / 9, 1
                     ),
                     "type": "temperature",
